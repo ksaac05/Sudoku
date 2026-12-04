@@ -82,16 +82,23 @@ with st.sidebar:
 
     st.markdown("---")
     st.markdown("""
-    **Sudoku Shortcuts:**
-    - **Click a cell:** Highlight row/col & matching digits
-    - **Keys `1`–`9`:** Enter number / pencil note
-    - **Key `N`:** Toggle Notes Mode
-    - **Arrow Keys:** Move selection
+    **Arcade Tips:**
+    - **Sudoku:** Press `N` for Notes Mode.
+    - **Solitaire:** Drag & drop cards/stacks with your mouse, or double-click a card to send it up.
+    - **Fortnite Pac-Man:** Use Arrow keys or WASD.
+    - **Cookie Clicker:** Watch for Golden Cookies!
+    - **Football:** Pick a play, press `1`/`2`/`3` (or click a receiver) to throw, and steer with Arrows/WASD.
     """)
 
 st.title("🎮 Streamlit Game Arcade")
 
-tab1, tab2, tab3 = st.tabs(["🧩 Sudoku", "🃏 Solitaire", "🚌 Fortnite Pac-Man"])
+tab1, tab2, tab3, tab4, tab5 = st.tabs([
+    "🧩 Sudoku",
+    "🃏 Solitaire",
+    "🚌 Fortnite Pac-Man",
+    "🍪 Cookie Clicker",
+    "🏈 Madden Football"
+])
 
 # ==============================================================================
 # TAB 1: SUDOKU
@@ -484,7 +491,7 @@ with tab1:
 
 
 # ==============================================================================
-# TAB 2: KLONDIKE SOLITAIRE
+# TAB 2: KLONDIKE SOLITAIRE (MOUSE DRAG & DROP)
 # ==============================================================================
 with tab2:
     solitaire_html = """
@@ -552,10 +559,16 @@ with tab2:
         color: rgba(255, 255, 255, 0.45);
         cursor: pointer;
         position: relative;
+        transition: border-color 0.12s, background-color 0.12s;
+      }
+      .slot.drag-over, .tableau-col.drag-over {
+        border-color: #facc15;
+        background-color: rgba(250, 204, 21, 0.18);
+        border-radius: 6px;
       }
       .tableau-col {
         position: relative;
-        min-height: 360px;
+        min-height: 380px;
       }
       .card {
         width: 100%;
@@ -568,9 +581,13 @@ with tab2:
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        cursor: pointer;
         position: relative;
-        transition: transform 0.08s ease;
+      }
+      .card[draggable="true"] {
+        cursor: grab;
+      }
+      .card[draggable="true"]:active {
+        cursor: grabbing;
       }
       .card.red { color: #dc2626; }
       .card.black { color: #0f172a; }
@@ -583,11 +600,10 @@ with tab2:
           #1e40af 12px
         );
         border: 2px solid #ffffff;
+        cursor: default;
       }
-      .card.selected {
-        outline: 3px solid #facc15;
-        transform: translateY(-4px);
-        z-index: 50 !important;
+      .card.dragging {
+        opacity: 0.45;
       }
       .card-top {
         font-size: 14px;
@@ -617,7 +633,7 @@ with tab2:
       <div class="header">
         <div>
           <button class="btn" onclick="newGame()">🃏 Deal New Game</button>
-          <button class="btn" style="background:#e2e8f0;" onclick="autoMoveToFoundations()">⚡ Auto-Send Aces/Safe</button>
+          <button class="btn" style="background:#e2e8f0;" onclick="autoMoveToFoundations()">⚡ Auto-Send Safe Cards</button>
         </div>
         <div class="stats">
           <span id="moves">Moves: 0</span>
@@ -631,10 +647,10 @@ with tab2:
         <div id="stock" class="slot" onclick="drawStock()">↻</div>
         <div id="waste" class="slot"></div>
         <div></div>
-        <div id="f0" class="slot" onclick="clickFoundation(0)">♠</div>
-        <div id="f1" class="slot" onclick="clickFoundation(1)">♥</div>
-        <div id="f2" class="slot" onclick="clickFoundation(2)">♣</div>
-        <div id="f3" class="slot" onclick="clickFoundation(3)">♦</div>
+        <div id="f0" class="slot" data-fidx="0">♠</div>
+        <div id="f1" class="slot" data-fidx="1">♥</div>
+        <div id="f2" class="slot" data-fidx="2">♣</div>
+        <div id="f3" class="slot" data-fidx="3">♦</div>
       </div>
 
       <div id="tableau" class="tableau-row"></div>
@@ -647,7 +663,7 @@ with tab2:
       let waste = [];
       let foundations = [[], [], [], []];
       let tableau = [[], [], [], [], [], [], []];
-      let selected = null; // { source: 'waste' | 'tableau', col?: number, index?: number }
+      let dragPayload = null; // { source: 'waste' | 'tableau' | 'foundation', col?: number, index?: number, fIdx?: number }
       let moves = 0;
       let score = 0;
 
@@ -675,7 +691,7 @@ with tab2:
         waste = [];
         foundations = [[], [], [], []];
         tableau = [[], [], [], [], [], [], []];
-        selected = null;
+        dragPayload = null;
         moves = 0;
         score = 0;
         document.getElementById("winBanner").style.display = "none";
@@ -692,7 +708,7 @@ with tab2:
       }
 
       function drawStock() {
-        selected = null;
+        dragPayload = null;
         if (stock.length > 0) {
           const card = stock.pop();
           card.faceUp = true;
@@ -723,125 +739,82 @@ with tab2:
         return top.faceUp && isRed(top.suit) !== isRed(card.suit) && card.rank === top.rank - 1;
       }
 
-      function getSelectedCards() {
-        if (!selected) return [];
-        if (selected.source === "waste") {
+      function getDraggedCards(payload) {
+        if (!payload) return [];
+        if (payload.source === "waste") {
           return waste.length > 0 ? [waste[waste.length - 1]] : [];
         }
-        if (selected.source === "tableau") {
-          return tableau[selected.col].slice(selected.index);
+        if (payload.source === "foundation") {
+          const fPile = foundations[payload.fIdx];
+          return fPile.length > 0 ? [fPile[fPile.length - 1]] : [];
+        }
+        if (payload.source === "tableau") {
+          return tableau[payload.col].slice(payload.index);
         }
         return [];
       }
 
-      function removeSelectedCards() {
-        if (!selected) return;
-        if (selected.source === "waste") {
+      function removeDraggedCards(payload) {
+        if (!payload) return;
+        if (payload.source === "waste") {
           waste.pop();
-        } else if (selected.source === "tableau") {
-          tableau[selected.col].splice(selected.index);
-          const pile = tableau[selected.col];
+        } else if (payload.source === "foundation") {
+          foundations[payload.fIdx].pop();
+          score = Math.max(0, score - 10);
+        } else if (payload.source === "tableau") {
+          tableau[payload.col].splice(payload.index);
+          const pile = tableau[payload.col];
           if (pile.length > 0 && !pile[pile.length - 1].faceUp) {
             pile[pile.length - 1].faceUp = true;
             score += 5;
           }
         }
-        selected = null;
       }
 
-      function clickFoundation(fIdx) {
-        const cards = getSelectedCards();
-        if (cards.length !== 1) {
-          selected = null;
-          render();
-          return;
-        }
+      function handleDropOnFoundation(fIdx) {
+        if (!dragPayload) return;
+        const cards = getDraggedCards(dragPayload);
+        if (cards.length !== 1) return;
         if (canMoveToFoundation(cards[0], fIdx)) {
-          removeSelectedCards();
+          removeDraggedCards(dragPayload);
           foundations[fIdx].push(cards[0]);
           moves++;
           score += 10;
-        } else {
-          selected = null;
         }
+        dragPayload = null;
         render();
       }
 
-      function clickTableauCol(colIdx, cardIdx) {
-        const pile = tableau[colIdx];
-
-        // Clicking an empty tableau column
-        if (pile.length === 0) {
-          const cards = getSelectedCards();
-          if (cards.length > 0 && canMoveToTableau(cards[0], colIdx)) {
-            removeSelectedCards();
-            tableau[colIdx].push(...cards);
-            moves++;
-          }
-          selected = null;
+      function handleDropOnTableau(colIdx) {
+        if (!dragPayload) return;
+        if (dragPayload.source === "tableau" && dragPayload.col === colIdx) {
+          dragPayload = null;
           render();
           return;
         }
-
-        const clickedCard = pile[cardIdx];
-        if (!clickedCard.faceUp) return;
-
-        // If something is already selected, try moving onto this column
-        if (selected) {
-          if (selected.source === "tableau" && selected.col === colIdx && selected.index === cardIdx) {
-            // Double-click style: try sending top card directly to foundation
-            if (cardIdx === pile.length - 1) {
-              for (let f = 0; f < 4; f++) {
-                if (canMoveToFoundation(clickedCard, f)) {
-                  removeSelectedCards();
-                  foundations[f].push(clickedCard);
-                  moves++;
-                  score += 10;
-                  render();
-                  return;
-                }
-              }
-            }
-            selected = null;
-            render();
-            return;
-          }
-
-          const cards = getSelectedCards();
-          if (cards.length > 0 && canMoveToTableau(cards[0], colIdx)) {
-            removeSelectedCards();
-            tableau[colIdx].push(...cards);
-            moves++;
-            render();
-            return;
-          }
+        const cards = getDraggedCards(dragPayload);
+        if (cards.length > 0 && canMoveToTableau(cards[0], colIdx)) {
+          removeDraggedCards(dragPayload);
+          tableau[colIdx].push(...cards);
+          moves++;
         }
-
-        selected = { source: "tableau", col: colIdx, index: cardIdx };
+        dragPayload = null;
         render();
       }
 
-      function clickWaste() {
-        if (waste.length === 0) return;
-        const topCard = waste[waste.length - 1];
-        if (selected && selected.source === "waste") {
-          // Second click on waste card attempts auto-send to foundation
-          for (let f = 0; f < 4; f++) {
-            if (canMoveToFoundation(topCard, f)) {
-              waste.pop();
-              foundations[f].push(topCard);
-              moves++;
-              score += 10;
-              selected = null;
-              render();
-              return;
-            }
+      function tryQuickSendToFoundation(sourcePayload) {
+        const cards = getDraggedCards(sourcePayload);
+        if (cards.length !== 1) return;
+        for (let f = 0; f < 4; f++) {
+          if (canMoveToFoundation(cards[0], f)) {
+            removeDraggedCards(sourcePayload);
+            foundations[f].push(cards[0]);
+            moves++;
+            score += 10;
+            render();
+            return;
           }
-          selected = null;
-        } else {
-          selected = { source: "waste" };
         }
-        render();
       }
 
       function autoMoveToFoundations() {
@@ -882,21 +855,38 @@ with tab2:
             }
           }
         }
-        selected = null;
         render();
       }
 
-      function renderCardEl(card, isSelected) {
+      function createCardElement(card, payload) {
         const div = document.createElement("div");
         if (!card.faceUp) {
           div.className = "card face-down";
           return div;
         }
-        div.className = `card ${isRed(card.suit) ? "red" : "black"} ${isSelected ? "selected" : ""}`;
+        div.className = `card ${isRed(card.suit) ? "red" : "black"}`;
         div.innerHTML = `
           <div class="card-top"><span>${card.label}</span><span>${card.suit}</span></div>
           <div class="card-center">${card.suit}</div>
         `;
+
+        if (payload) {
+          div.setAttribute("draggable", "true");
+          div.ondragstart = (e) => {
+            dragPayload = payload;
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", JSON.stringify(payload));
+            setTimeout(() => div.classList.add("dragging"), 0);
+          };
+          div.ondragend = () => {
+            div.classList.remove("dragging");
+            document.querySelectorAll(".drag-over").forEach(el => el.classList.remove("drag-over"));
+          };
+          div.ondblclick = (e) => {
+            e.stopPropagation();
+            tryQuickSendToFoundation(payload);
+          };
+        }
         return div;
       }
 
@@ -920,23 +910,32 @@ with tab2:
         // Waste
         const wasteEl = document.getElementById("waste");
         wasteEl.innerHTML = "";
-        wasteEl.onclick = clickWaste;
         if (waste.length > 0) {
           const top = waste[waste.length - 1];
-          const isSel = selected && selected.source === "waste";
-          const cEl = renderCardEl(top, isSel);
+          const cEl = createCardElement(top, { source: "waste" });
           cEl.style.position = "absolute";
           cEl.style.inset = "0";
           wasteEl.appendChild(cEl);
         }
 
-        // Foundations
+        // Foundations (Drop Targets)
         for (let f = 0; f < 4; f++) {
           const fEl = document.getElementById(`f${f}`);
           fEl.innerHTML = SUITS[f];
+          fEl.ondragover = (e) => {
+            e.preventDefault();
+            fEl.classList.add("drag-over");
+          };
+          fEl.ondragleave = () => fEl.classList.remove("drag-over");
+          fEl.ondrop = (e) => {
+            e.preventDefault();
+            fEl.classList.remove("drag-over");
+            handleDropOnFoundation(f);
+          };
+
           if (foundations[f].length > 0) {
             const top = foundations[f][foundations[f].length - 1];
-            const cEl = renderCardEl(top, false);
+            const cEl = createCardElement(top, { source: "foundation", fIdx: f });
             cEl.style.position = "absolute";
             cEl.style.inset = "0";
             fEl.innerHTML = "";
@@ -944,32 +943,37 @@ with tab2:
           }
         }
 
-        // Tableau
+        // Tableau Columns (Drop Targets)
         const tabEl = document.getElementById("tableau");
         tabEl.innerHTML = "";
         for (let col = 0; col < 7; col++) {
           const colDiv = document.createElement("div");
           colDiv.className = "tableau-col";
-          const pile = tableau[col];
+          colDiv.ondragover = (e) => {
+            e.preventDefault();
+            colDiv.classList.add("drag-over");
+          };
+          colDiv.ondragleave = () => colDiv.classList.remove("drag-over");
+          colDiv.ondrop = (e) => {
+            e.preventDefault();
+            colDiv.classList.remove("drag-over");
+            handleDropOnTableau(col);
+          };
 
+          const pile = tableau[col];
           if (pile.length === 0) {
             const emptySlot = document.createElement("div");
             emptySlot.className = "slot";
             emptySlot.textContent = "K";
-            emptySlot.onclick = () => clickTableauCol(col, 0);
             colDiv.appendChild(emptySlot);
           } else {
             pile.forEach((card, idx) => {
-              const isSel = selected && selected.source === "tableau" && selected.col === col && idx >= selected.index;
-              const cEl = renderCardEl(card, isSel);
+              const payload = card.faceUp ? { source: "tableau", col: col, index: idx } : null;
+              const cEl = createCardElement(card, payload);
               cEl.style.position = "absolute";
               cEl.style.top = `${idx * 24}px`;
               cEl.style.left = "0";
               cEl.style.zIndex = idx + 1;
-              cEl.onclick = (e) => {
-                e.stopPropagation();
-                clickTableauCol(col, idx);
-              };
               colDiv.appendChild(cEl);
             });
           }
@@ -1104,9 +1108,8 @@ with tab3:
     <script>
       const canvas = document.getElementById("gameCanvas");
       const ctx = canvas.getContext("2d");
-      const TILE = 24; // 19x19 grid = 456x456
+      const TILE = 24;
 
-      // 1 = Storm Wall, 0 = Mini Shield Dot, 2 = Chug Jug Power Pellet, 3 = Empty
       const INITIAL_MAP = [
         [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
         [1,2,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,2,1],
@@ -1149,11 +1152,7 @@ with tab3:
 
       function resetPositions() {
         player = { x: 9, y: 16, dx: 0, dy: 0, nextDx: 0, nextDy: 0 };
-        bosses = BOSS_TEMPLATES.map(b => ({
-          ...b,
-          dx: 0,
-          dy: -1
-        }));
+        bosses = BOSS_TEMPLATES.map(b => ({ ...b, dx: 0, dy: -1 }));
         powerTimer = 0;
       }
 
@@ -1179,7 +1178,6 @@ with tab3:
       }
 
       function canMove(x, y) {
-        // Horizontal wrap-around tunnel at row 10
         if (y === 10 && (x < 0 || x >= 19)) return true;
         if (x < 0 || x >= 19 || y < 0 || y >= 19) return false;
         return map[y][x] !== 1;
@@ -1208,11 +1206,10 @@ with tab3:
         } else if (tile === 2) {
           map[player.y][player.x] = 3;
           score += 50;
-          powerTimer = 45; // ~7 seconds of Chug Jug invincibility
+          powerTimer = 45;
           updateHud("🧪 CHUG JUG ACTIVE!");
         }
 
-        // Check if all loot collected
         let remaining = 0;
         for (let r = 0; r < 19; r++) {
           for (let c = 0; c < 19; c++) {
@@ -1235,7 +1232,6 @@ with tab3:
 
         bosses.forEach(b => {
           const validDirs = dirs.filter(d => {
-            // Prevent immediate 180 reversal unless stuck
             if (d.dx === -b.dx && d.dy === -b.dy) return false;
             return canMove(b.x + d.dx, b.y + d.dy);
           });
@@ -1244,13 +1240,11 @@ with tab3:
           if (validDirs.length === 0) {
             chosen = { dx: -b.dx, dy: -b.dy };
           } else {
-            // Chase player when normal, flee when Chug Jug is active
             validDirs.sort((a, c) => {
               const distA = Math.hypot((b.x + a.dx) - player.x, (b.y + a.dy) - player.y);
               const distC = Math.hypot((b.x + c.dx) - player.x, (b.y + c.dy) - player.y);
               return powerTimer > 0 ? distC - distA : distA - distC;
             });
-            // 70% smart pathing, 30% random patrol so bosses spread out
             chosen = Math.random() < 0.7 ? validDirs[0] : validDirs[Math.floor(Math.random() * validDirs.length)];
           }
 
@@ -1288,7 +1282,6 @@ with tab3:
       function draw() {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-        // Draw Maze & Loot
         for (let r = 0; r < 19; r++) {
           for (let c = 0; c < 19; c++) {
             const tile = map[r][c];
@@ -1302,13 +1295,11 @@ with tab3:
               ctx.lineWidth = 1.5;
               ctx.strokeRect(px + 2, py + 2, TILE - 4, TILE - 4);
             } else if (tile === 0) {
-              // Mini Shield potion dot
               ctx.fillStyle = "#38bdf8";
               ctx.beginPath();
               ctx.arc(px + TILE / 2, py + TILE / 2, 3.5, 0, Math.PI * 2);
               ctx.fill();
             } else if (tile === 2) {
-              // Chug Jug Power Pellet
               ctx.font = "16px sans-serif";
               ctx.textAlign = "center";
               ctx.textBaseline = "middle";
@@ -1317,13 +1308,11 @@ with tab3:
           }
         }
 
-        // Draw Battle Bus (Player)
         ctx.font = "20px sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText("🚌", player.x * TILE + TILE / 2, player.y * TILE + TILE / 2 + 1);
 
-        // Draw Fortnite Bosses
         bosses.forEach(b => {
           const bx = b.x * TILE + TILE / 2;
           const by = b.y * TILE + TILE / 2;
@@ -1337,7 +1326,6 @@ with tab3:
           ctx.fillText(powerTimer > 0 ? "😱" : b.emoji, bx, by + 1);
         });
 
-        // Overlay for Victory or Game Over
         if (gameOver || victory) {
           ctx.fillStyle = "rgba(9, 13, 22, 0.82)";
           ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -1368,7 +1356,6 @@ with tab3:
           tickCount++;
           movePlayer();
           checkCollisions();
-          // Bosses move slightly slower when Chug Jug is active
           if (powerTimer === 0 || tickCount % 2 === 0) {
             moveBosses();
             checkCollisions();
@@ -1389,3 +1376,985 @@ with tab3:
     </html>
     """
     components.html(fortnite_pacman_html, height=620)
+
+
+# ==============================================================================
+# TAB 4: COOKIE CLICKER
+# ==============================================================================
+with tab4:
+    cookie_clicker_html = """
+    <!DOCTYPE html>
+    <html>
+    <head>
+    <style>
+      * {
+        box-sizing: border-box;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        user-select: none;
+      }
+      body {
+        margin: 0;
+        padding: 14px;
+        background: radial-gradient(circle at top left, #78350f, #451a03);
+        color: #fef3c7;
+        border-radius: 12px;
+        position: relative;
+        overflow: hidden;
+        min-height: 620px;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: 1fr 1.15fr;
+        gap: 16px;
+        align-items: start;
+      }
+      .bakery-panel {
+        background: rgba(0, 0, 0, 0.3);
+        border: 2px solid #b45309;
+        border-radius: 12px;
+        padding: 16px;
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+      .cookie-count {
+        font-size: 30px;
+        font-weight: 900;
+        color: #ffffff;
+        margin-bottom: 2px;
+      }
+      .cps-display {
+        font-size: 14px;
+        color: #fcd34d;
+        font-weight: 700;
+        margin-bottom: 18px;
+      }
+      .big-cookie {
+        width: 175px;
+        height: 175px;
+        border-radius: 50%;
+        background: radial-gradient(circle at 35% 35%, #d97706, #92400e);
+        border: 6px solid #78350f;
+        box-shadow: 0 10px 25px rgba(0,0,0,0.5), inset 0 4px 10px rgba(255,255,255,0.25);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 105px;
+        cursor: pointer;
+        transition: transform 0.06s ease;
+        position: relative;
+      }
+      .big-cookie:hover { transform: scale(1.04); }
+      .big-cookie:active { transform: scale(0.93); }
+
+      .upgrades-box {
+        margin-top: 18px;
+        width: 100%;
+        text-align: left;
+      }
+      .section-title {
+        font-size: 13px;
+        text-transform: uppercase;
+        letter-spacing: 0.8px;
+        color: #fbbf24;
+        font-weight: 800;
+        margin-bottom: 8px;
+      }
+      .upgrade-btn {
+        width: 100%;
+        background: #92400e;
+        border: 1px solid #f59e0b;
+        color: #ffffff;
+        padding: 8px 10px;
+        border-radius: 8px;
+        margin-bottom: 6px;
+        cursor: pointer;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 13px;
+        font-weight: 700;
+      }
+      .upgrade-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+        border-color: #78350f;
+      }
+      .upgrade-btn:not(:disabled):hover {
+        background: #b45309;
+      }
+
+      .store-panel {
+        background: rgba(0, 0, 0, 0.3);
+        border: 2px solid #b45309;
+        border-radius: 12px;
+        padding: 14px;
+      }
+      .building-card {
+        background: rgba(120, 53, 15, 0.65);
+        border: 1px solid #d97706;
+        border-radius: 8px;
+        padding: 9px 12px;
+        margin-bottom: 8px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        cursor: pointer;
+        transition: background 0.1s;
+      }
+      .building-card.locked {
+        opacity: 0.48;
+        cursor: not-allowed;
+      }
+      .building-card:not(.locked):hover {
+        background: rgba(180, 83, 9, 0.85);
+      }
+      .b-left {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .b-icon { font-size: 26px; }
+      .b-name { font-weight: 800; font-size: 15px; color: #ffffff; }
+      .b-cost { font-size: 12px; color: #fde68a; font-weight: 700; }
+      .b-count { font-size: 22px; font-weight: 900; color: #fcd34d; }
+
+      .float-text {
+        position: absolute;
+        font-weight: 900;
+        color: #ffffff;
+        font-size: 18px;
+        pointer-events: none;
+        text-shadow: 0 2px 4px rgba(0,0,0,0.8);
+        animation: floatUp 0.85s ease-out forwards;
+        z-index: 100;
+      }
+      @keyframes floatUp {
+        0% { opacity: 1; transform: translateY(0) scale(1); }
+        100% { opacity: 0; transform: translateY(-55px) scale(1.2); }
+      }
+
+      .golden-cookie {
+        position: absolute;
+        font-size: 42px;
+        cursor: pointer;
+        filter: drop-shadow(0 0 12px #facc15);
+        animation: pulseGold 0.8s infinite alternate;
+        z-index: 200;
+      }
+      @keyframes pulseGold {
+        from { transform: scale(0.95) rotate(-8deg); }
+        to { transform: scale(1.15) rotate(8deg); }
+      }
+    </style>
+    </head>
+    <body>
+      <div class="layout">
+        <div class="bakery-panel">
+          <div id="cookieCount" class="cookie-count">0 Cookies</div>
+          <div id="cpsDisplay" class="cps-display">per second: 0.0  •  per click: 1</div>
+
+          <div id="bigCookie" class="big-cookie" onclick="clickCookie(event)">🍪</div>
+
+          <div class="upgrades-box">
+            <div class="section-title">⚡ Click Power Upgrades</div>
+            <div id="clickUpgrades"></div>
+          </div>
+        </div>
+
+        <div class="store-panel">
+          <div class="section-title">🏭 Cookie Buildings</div>
+          <div id="buildingsList"></div>
+        </div>
+      </div>
+
+    <script>
+      let cookies = 0;
+      let clickPower = 1;
+
+      const clickUpgrades = [
+        { id: 0, name: "Reinforced Index Finger", mult: 2, cost: 50, bought: false },
+        { id: 1, name: "Titanium Rolling Pin", mult: 2, cost: 350, bought: false },
+        { id: 2, name: "Chocolate Chip Laser", mult: 3, cost: 2500, bought: false },
+        { id: 3, name: "Dark Matter Oven", mult: 4, cost: 18000, bought: false }
+      ];
+
+      const buildings = [
+        { name: "Cursor", icon: "👆", baseCost: 15, cps: 0.2, count: 0 },
+        { name: "Grandma", icon: "👵", baseCost: 100, cps: 1.5, count: 0 },
+        { name: "Cookie Farm", icon: "🌾", baseCost: 600, cps: 8, count: 0 },
+        { name: "Sugar Mine", icon: "⛏️", baseCost: 3000, cps: 35, count: 0 },
+        { name: "Bakery Factory", icon: "🏭", baseCost: 15000, cps: 140, count: 0 },
+        { name: "Quantum Oven", icon: "⚛️", baseCost: 75000, cps: 650, count: 0 }
+      ];
+
+      function formatNum(n) {
+        if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+        if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
+        return Math.floor(n).toLocaleString();
+      }
+
+      function getBuildingCost(b) {
+        return Math.floor(b.baseCost * Math.pow(1.15, b.count));
+      }
+
+      function getTotalCps() {
+        return buildings.reduce((sum, b) => sum + b.cps * b.count, 0);
+      }
+
+      function spawnFloatingText(x, y, text, color = "#ffffff") {
+        const el = document.createElement("div");
+        el.className = "float-text";
+        el.style.left = `${x - 15}px`;
+        el.style.top = `${y - 15}px`;
+        el.style.color = color;
+        el.textContent = text;
+        document.body.appendChild(el);
+        setTimeout(() => el.remove(), 850);
+      }
+
+      function clickCookie(e) {
+        cookies += clickPower;
+        spawnFloatingText(e.clientX, e.clientY, `+${formatNum(clickPower)}`);
+        render();
+      }
+
+      function buyClickUpgrade(idx) {
+        const upg = clickUpgrades[idx];
+        if (!upg.bought && cookies >= upg.cost) {
+          cookies -= upg.cost;
+          upg.bought = true;
+          clickPower *= upg.mult;
+          render();
+        }
+      }
+
+      function buyBuilding(idx) {
+        const b = buildings[idx];
+        const cost = getBuildingCost(b);
+        if (cookies >= cost) {
+          cookies -= cost;
+          b.count++;
+          render();
+        }
+      }
+
+      function spawnGoldenCookie() {
+        const gc = document.createElement("div");
+        gc.className = "golden-cookie";
+        gc.textContent = "🌟";
+        gc.title = "Click for Bonus Cookies!";
+        gc.style.left = `${40 + Math.random() * 480}px`;
+        gc.style.top = `${40 + Math.random() * 440}px`;
+
+        gc.onclick = (e) => {
+          const bonus = Math.max(25, Math.floor(getTotalCps() * 20 + clickPower * 15));
+          cookies += bonus;
+          spawnFloatingText(e.clientX, e.clientY, `🌟 GOLDEN +${formatNum(bonus)}!`, "#facc15");
+          gc.remove();
+          render();
+        };
+
+        document.body.appendChild(gc);
+        setTimeout(() => { if (gc.parentNode) gc.remove(); }, 6500);
+      }
+
+      function render() {
+        const cps = getTotalCps();
+        document.getElementById("cookieCount").textContent = `${formatNum(cookies)} Cookies`;
+        document.getElementById("cpsDisplay").textContent = `per second: ${cps.toFixed(1)}  •  per click: ${formatNum(clickPower)}`;
+
+        // Render Click Upgrades
+        const upgEl = document.getElementById("clickUpgrades");
+        upgEl.innerHTML = "";
+        clickUpgrades.forEach((u, idx) => {
+          if (u.bought) return;
+          const btn = document.createElement("button");
+          btn.className = "upgrade-btn";
+          btn.disabled = cookies < u.cost;
+          btn.innerHTML = `<span>${u.name} (${u.mult}x click)</span><span>🍪 ${formatNum(u.cost)}</span>`;
+          btn.onclick = () => buyClickUpgrade(idx);
+          upgEl.appendChild(btn);
+        });
+        if (upgEl.innerHTML === "") {
+          upgEl.innerHTML = `<div style="font-size:12px;color:#fde68a;">All click upgrades maxed out!</div>`;
+        }
+
+        // Render Buildings
+        const bList = document.getElementById("buildingsList");
+        bList.innerHTML = "";
+        buildings.forEach((b, idx) => {
+          const cost = getBuildingCost(b);
+          const card = document.createElement("div");
+          card.className = `building-card ${cookies < cost ? "locked" : ""}`;
+          card.innerHTML = `
+            <div class="b-left">
+              <div class="b-icon">${b.icon}</div>
+              <div>
+                <div class="b-name">${b.name}</div>
+                <div class="b-cost">🍪 ${formatNum(cost)}  •  +${b.cps}/s</div>
+              </div>
+            </div>
+            <div class="b-count">${b.count}</div>
+          `;
+          card.onclick = () => buyBuilding(idx);
+          bList.appendChild(card);
+        });
+      }
+
+      // Passive income tick (10 times per second)
+      setInterval(() => {
+        cookies += getTotalCps() / 10;
+        render();
+      }, 100);
+
+      // Golden cookie spawner every 18 seconds
+      setInterval(spawnGoldenCookie, 18000);
+
+      render();
+    </script>
+    </body>
+    </html>
+    """
+    components.html(cookie_clicker_html, height=620)
+
+
+# ==============================================================================
+# TAB 5: MADDEN-STYLE FOOTBALL
+# ==============================================================================
+with tab5:
+    madden_html = """
+    <!DOCTYPE html>
+    <html>
+    <head>
+    <style>
+      * {
+        box-sizing: border-box;
+        font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        user-select: none;
+      }
+      body {
+        margin: 0;
+        padding: 12px;
+        background: #0f172a;
+        color: #ffffff;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        border-radius: 12px;
+      }
+      .scoreboard {
+        display: grid;
+        grid-template-columns: 1fr 1.4fr 1fr;
+        align-items: center;
+        width: 100%;
+        max-width: 620px;
+        background: linear-gradient(180deg, #1e293b, #0f172a);
+        border: 2px solid #38bdf8;
+        border-radius: 10px;
+        padding: 8px 14px;
+        margin-bottom: 10px;
+        text-align: center;
+      }
+      .team-box {
+        font-weight: 900;
+        font-size: 16px;
+      }
+      .team-score {
+        font-size: 24px;
+        color: #facc15;
+      }
+      .situation {
+        font-size: 13px;
+        font-weight: 800;
+        color: #e2e8f0;
+      }
+      .situation .down-text {
+        color: #38bdf8;
+        font-size: 15px;
+      }
+      canvas {
+        border: 3px solid #ffffff;
+        border-radius: 8px;
+        background: #15803d;
+        box-shadow: 0 6px 20px rgba(0,0,0,0.6);
+        cursor: crosshair;
+      }
+      .playbook {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        justify-content: center;
+        margin-top: 10px;
+        width: 100%;
+        max-width: 620px;
+      }
+      .play-btn {
+        background: #1d4ed8;
+        color: #ffffff;
+        border: 1px solid #60a5fa;
+        padding: 8px 12px;
+        border-radius: 6px;
+        font-weight: 800;
+        font-size: 13px;
+        cursor: pointer;
+        transition: transform 0.06s, background 0.12s;
+      }
+      .play-btn:hover:not(:disabled) {
+        background: #2563eb;
+        transform: translateY(-2px);
+      }
+      .play-btn:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+      }
+      .play-btn.fg {
+        background: #b45309;
+        border-color: #fbbf24;
+      }
+      .controls-hint {
+        font-size: 12px;
+        color: #94a3b8;
+        margin-top: 8px;
+        text-align: center;
+      }
+    </style>
+    </head>
+    <body>
+      <div class="scoreboard">
+        <div class="team-box">YOU (HOME)<br><span id="homeScore" class="team-score">14</span></div>
+        <div class="situation">
+          <div id="downDist" class="down-text">1st & 10 • OWN 25</div>
+          <div id="clockBanner">4TH QTR • 1:30</div>
+        </div>
+        <div class="team-box">CPU (AWAY)<br><span id="awayScore" class="team-score">17</span></div>
+      </div>
+
+      <canvas id="field" width="600" height="320"></canvas>
+
+      <div id="playbook" class="playbook">
+        <button class="play-btn" onclick="snapBall('run')">🏃 HB Dive (Run)</button>
+        <button class="play-btn" onclick="snapBall('slant')">⚡ Quick Slants</button>
+        <button class="play-btn" onclick="snapBall('post')">🎯 Deep Post</button>
+        <button class="play-btn" onclick="snapBall('hailmary')">🚀 Hail Mary</button>
+        <button class="play-btn fg" onclick="kickFieldGoal()">🥅 Kick Field Goal</button>
+      </div>
+
+      <div class="controls-hint">
+        <b>How to Play:</b> Pick a play to snap the ball • Press <b>1, 2, or 3</b> (or click a receiver) to throw • Use <b>Arrows / WASD</b> to juke & run!
+      </div>
+
+    <script>
+      const canvas = document.getElementById("field");
+      const ctx = canvas.getContext("2d");
+
+      // Field spans 120 yards total: 10yd Left Endzone + 100yd Field + 10yd Right Endzone
+      // 600px width => 5px per yard
+      const PX_PER_YARD = 5;
+
+      let homeScore = 14;
+      let awayScore = 17;
+      let clock = 90; // seconds left in 4th quarter
+      let down = 1;
+      let los = 25; // Line of scrimmage (0 to 100)
+      let firstDownLine = 35;
+
+      let phase = "preplay"; // 'preplay' | 'passing' | 'running' | 'result' | 'gameover'
+      let currentPlay = "";
+      let bannerMsg = "Pick a play to start your 2-minute drill!";
+      let resultTimer = 0;
+
+      let qb = { x: 20, y: 160 };
+      let carrier = null;
+      let ball = null; // { x, y, targetX, targetY, targetWrIdx, progress }
+      let receivers = [];
+      let defenders = [];
+      let keys = {};
+
+      function yardToPx(yd) {
+        return (yd + 10) * PX_PER_YARD;
+      }
+
+      function pxToYard(px) {
+        return (px / PX_PER_YARD) - 10;
+      }
+
+      function formatYardLine(yd) {
+        const rounded = Math.round(yd);
+        if (rounded === 50) return "50 YD LINE";
+        if (rounded < 50) return `OWN ${Math.max(1, rounded)}`;
+        return `OPP ${Math.max(1, 100 - rounded)}`;
+      }
+
+      function ordinal(d) {
+        return ["1st", "2nd", "3rd", "4th"][d - 1] || "4th";
+      }
+
+      function updateScoreboard() {
+        document.getElementById("homeScore").textContent = homeScore;
+        document.getElementById("awayScore").textContent = awayScore;
+        const toGo = Math.max(1, Math.round(firstDownLine - los));
+        const goalText = firstDownLine >= 100 ? "GOAL" : toGo;
+        document.getElementById("downDist").textContent = `${ordinal(down)} & ${goalText} • ${formatYardLine(los)}`;
+
+        const mins = Math.floor(clock / 60);
+        const secs = String(Math.floor(clock % 60)).padStart(2, "0");
+        document.getElementById("clockBanner").textContent = `4TH QTR • ${mins}:${secs}`;
+
+        const btns = document.querySelectorAll(".play-btn");
+        btns.forEach(b => b.disabled = (phase !== "preplay"));
+      }
+
+      function setupFormation() {
+        qb = { x: los - 4, y: 160 };
+        carrier = null;
+        ball = null;
+
+        receivers = [
+          { key: "1", label: "WR1", x: los, y: 55, vx: 0, vy: 0 },
+          { key: "2", label: "TE2", x: los, y: 215, vx: 0, vy: 0 },
+          { key: "3", label: "WR3", x: los, y: 275, vx: 0, vy: 0 }
+        ];
+
+        defenders = [
+          { x: los + 5, y: 60, speed: 0.22 },
+          { x: los + 6, y: 155, speed: 0.23 },
+          { x: los + 5, y: 265, speed: 0.22 },
+          { x: los + 14, y: 120, speed: 0.24 },
+          { x: los + 16, y: 210, speed: 0.24 }
+        ];
+      }
+
+      function snapBall(playType) {
+        if (phase !== "preplay") return;
+        currentPlay = playType;
+        setupFormation();
+
+        if (playType === "run") {
+          phase = "running";
+          carrier = { x: los - 5, y: 175, speed: 0.34 };
+          bannerMsg = "RUN! Use Arrow keys / WASD to break through!";
+        } else {
+          phase = "passing";
+          bannerMsg = "IN THE POCKET! Press 1, 2, or 3 (or click a WR) to pass!";
+        }
+        updateScoreboard();
+      }
+
+      function throwToReceiver(idx) {
+        if (phase !== "passing" || ball !== null) return;
+        const wr = receivers[idx];
+        if (!wr) return;
+        // Lead the receiver slightly downfield
+        ball = {
+          startX: qb.x,
+          startY: qb.y,
+          x: qb.x,
+          y: qb.y,
+          targetWrIdx: idx,
+          progress: 0
+        };
+        bannerMsg = `Pass thrown to ${wr.label}!`;
+      }
+
+      function kickFieldGoal() {
+        if (phase !== "preplay") return;
+        const kickDist = Math.round(100 - los + 17);
+        const makeProb = Math.max(0.15, Math.min(0.95, 1.15 - kickDist * 0.014));
+        clock = Math.max(0, clock - 5);
+
+        if (Math.random() < makeProb) {
+          homeScore += 3;
+          endPlayResult(`🙌 IT'S GOOD! ${kickDist}-yard Field Goal! (+3 PTS)`, true);
+        } else {
+          endPlayResult(`❌ NO GOOD! Missed ${kickDist}-yard Field Goal!`, true);
+        }
+      }
+
+      function endPlayResult(msg, resetDrive = false) {
+        phase = "result";
+        bannerMsg = msg;
+        resultTimer = 110; // frames (~1.8s)
+
+        if (clock <= 0 && !resetDrive) {
+          phase = "gameover";
+          bannerMsg = homeScore > awayScore
+            ? "🏆 FINAL: YOU WIN THE GAME!"
+            : homeScore === awayScore
+              ? "🤝 FINAL: OVERTIME TIE GAME!"
+              : "💀 FINAL: TIME EXPIRED — CPU WINS!";
+        } else if (resetDrive) {
+          down = 1;
+          los = 25;
+          firstDownLine = 35;
+        }
+        updateScoreboard();
+      }
+
+      function resolveTackle(tackleX) {
+        const newLos = Math.max(1, Math.min(100, tackleX));
+        const gained = Math.round(newLos - los);
+
+        if (newLos >= 100) {
+          homeScore += 7;
+          endPlayResult("🎉 TOUCHDOWN!! (+7 PTS)", true);
+          return;
+        }
+
+        los = newLos;
+        if (los >= firstDownLine) {
+          down = 1;
+          firstDownLine = Math.min(100, los + 10);
+          endPlayResult(`✅ FIRST DOWN! (+${gained} yds)`);
+        } else {
+          down++;
+          if (down > 4) {
+            endPlayResult("🔄 TURNOVER ON DOWNS! New drive at Own 25.", true);
+          } else {
+            endPlayResult(`Tackled after ${gained >= 0 ? "+" + gained : gained} yds`);
+          }
+        }
+      }
+
+      function updateSimulation() {
+        if (phase === "result") {
+          resultTimer--;
+          if (resultTimer <= 0) {
+            if (clock <= 0) {
+              phase = "gameover";
+            } else {
+              phase = "preplay";
+              setupFormation();
+              bannerMsg = "Select your next play!";
+            }
+            updateScoreboard();
+          }
+          return;
+        }
+
+        if (phase !== "passing" && phase !== "running") return;
+
+        // Tick game clock
+        clock = Math.max(0, clock - 0.035);
+        updateScoreboard();
+
+        // Move receivers along their routes
+        if (phase === "passing") {
+          receivers.forEach((wr, i) => {
+            if (currentPlay === "slant") {
+              wr.x += 0.28;
+              if (wr.x > los + 4) wr.y += (i === 0 ? 1.1 : -0.9);
+            } else if (currentPlay === "post") {
+              wr.x += 0.32;
+              if (wr.x > los + 12) wr.y += (i === 0 ? 0.8 : -0.7);
+            } else {
+              // Hail Mary straight streak
+              wr.x += 0.35;
+            }
+            wr.x = Math.min(104, wr.x);
+            wr.y = Math.max(20, Math.min(300, wr.y));
+          });
+
+          // QB pocket movement
+          if (keys["ArrowUp"] || keys["w"]) qb.y = Math.max(20, qb.y - 1.8);
+          if (keys["ArrowDown"] || keys["s"]) qb.y = Math.min(300, qb.y + 1.8);
+          if (keys["ArrowLeft"] || keys["a"]) qb.x = Math.max(1, qb.x - 0.22);
+          if (keys["ArrowRight"] || keys["d"]) {
+            // Scramble past line of scrimmage
+            qb.x += 0.25;
+            if (qb.x > los && !ball) {
+              phase = "running";
+              carrier = { x: qb.x, y: qb.y, speed: 0.32 };
+              bannerMsg = "QB SCRAMBLE!";
+            }
+          }
+        }
+
+        // Ball flight in air
+        if (ball) {
+          const targetWr = receivers[ball.targetWrIdx];
+          ball.progress += 0.055;
+          ball.x = ball.startX + (targetWr.x - ball.startX) * ball.progress;
+          ball.y = ball.startY + (targetWr.y - ball.startY) * ball.progress;
+
+          if (ball.progress >= 1) {
+            // Check if defender is right on top of receiver for interception/inc
+            const closestDef = defenders.reduce((minD, d) => {
+              const dist = Math.hypot((d.x - targetWr.x) * PX_PER_YARD, d.y - targetWr.y);
+              return Math.min(minD, dist);
+            }, 999);
+
+            if (closestDef < 11 && Math.random() < 0.35) {
+              endPlayResult("😱 INTERCEPTED! New drive at Own 25.", true);
+              return;
+            } else if (closestDef < 14 && Math.random() < 0.35) {
+              down++;
+              ball = null;
+              if (down > 4) endPlayResult("🔄 INCOMPLETE — TURNOVER ON DOWNS!", true);
+              else endPlayResult("❌ INCOMPLETE PASS!");
+              return;
+            } else {
+              // Caught!
+              phase = "running";
+              carrier = { x: targetWr.x, y: targetWr.y, speed: 0.35 };
+              ball = null;
+              bannerMsg = `CAUGHT BY ${targetWr.label}! Run for the End Zone!`;
+            }
+          }
+        }
+
+        // Ball carrier movement
+        if (phase === "running" && carrier) {
+          if (keys["ArrowRight"] || keys["d"]) carrier.x += carrier.speed;
+          else carrier.x += carrier.speed * 0.45; // Auto-run forward slowly even without holding right
+          if (keys["ArrowLeft"] || keys["a"]) carrier.x -= carrier.speed * 0.7;
+          if (keys["ArrowUp"] || keys["w"]) carrier.y = Math.max(16, carrier.y - 2.3);
+          if (keys["ArrowDown"] || keys["s"]) carrier.y = Math.min(304, carrier.y + 2.3);
+
+          if (carrier.x >= 100) {
+            homeScore += 7;
+            endPlayResult("🎉 TOUCHDOWN!! (+7 PTS)", true);
+            return;
+          }
+        }
+
+        // Defenders AI pursuit
+        defenders.forEach((d, idx) => {
+          let targetX, targetY;
+          if (phase === "passing") {
+            if (idx < 3) {
+              // Cover receivers
+              targetX = receivers[idx].x + 1.5;
+              targetY = receivers[idx].y;
+            } else {
+              // Blitz QB
+              targetX = qb.x;
+              targetY = qb.y;
+            }
+          } else if (phase === "running" && carrier) {
+            targetX = carrier.x;
+            targetY = carrier.y;
+          }
+
+          const dx = (targetX - d.x) * PX_PER_YARD;
+          const dy = targetY - d.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 1) {
+            d.x += ((dx / dist) * d.speed * 4.5) / PX_PER_YARD;
+            d.y += (dy / dist) * d.speed * 4.5;
+          }
+
+          // Check Sack
+          if (phase === "passing" && !ball) {
+            const qbDist = Math.hypot((d.x - qb.x) * PX_PER_YARD, d.y - qb.y);
+            if (qbDist < 12) {
+              resolveTackle(qb.x);
+            }
+          }
+
+          // Check Tackle on Ball Carrier
+          if (phase === "running" && carrier) {
+            const cDist = Math.hypot((d.x - carrier.x) * PX_PER_YARD, d.y - carrier.y);
+            if (cDist < 12) {
+              resolveTackle(carrier.x);
+            }
+          }
+        });
+      }
+
+      function drawField() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Grass stripes
+        for (let yd = 0; yd < 100; yd += 10) {
+          ctx.fillStyle = (yd / 10) % 2 === 0 ? "#16a34a" : "#15803d";
+          ctx.fillRect(yardToPx(yd), 0, 10 * PX_PER_YARD, canvas.height);
+        }
+
+        // End Zones
+        ctx.fillStyle = "#1e3a8a";
+        ctx.fillRect(0, 0, 10 * PX_PER_YARD, canvas.height);
+        ctx.fillStyle = "#991b1b";
+        ctx.fillRect(yardToPx(100), 0, 10 * PX_PER_YARD, canvas.height);
+
+        // Yard lines & numbers
+        ctx.strokeStyle = "rgba(255,255,255,0.6)";
+        ctx.lineWidth = 1.5;
+        ctx.fillStyle = "rgba(255,255,255,0.75)";
+        ctx.font = "bold 11px sans-serif";
+        ctx.textAlign = "center";
+
+        for (let yd = 0; yd <= 100; yd += 10) {
+          const x = yardToPx(yd);
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, canvas.height);
+          ctx.stroke();
+
+          if (yd > 0 && yd < 100) {
+            const label = yd <= 50 ? yd : 100 - yd;
+            ctx.fillText(label, x, 16);
+            ctx.fillText(label, x, canvas.height - 8);
+          }
+        }
+
+        // Line of Scrimmage (Blue) & First Down Line (Yellow)
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(yardToPx(los), 0);
+        ctx.lineTo(yardToPx(los), canvas.height);
+        ctx.stroke();
+
+        if (firstDownLine < 100) {
+          ctx.strokeStyle = "#facc15";
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(yardToPx(firstDownLine), 0);
+          ctx.lineTo(yardToPx(firstDownLine), canvas.height);
+          ctx.stroke();
+        }
+
+        // Draw Receivers
+        if (phase === "preplay" || phase === "passing") {
+          receivers.forEach(wr => {
+            const rx = yardToPx(wr.x);
+            ctx.fillStyle = "#3b82f6";
+            ctx.beginPath();
+            ctx.arc(rx, wr.y, 9, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            ctx.fillStyle = "#ffffff";
+            ctx.font = "bold 10px sans-serif";
+            ctx.fillText(wr.key, rx, wr.y + 3.5);
+          });
+        }
+
+        // Draw QB
+        if (phase === "preplay" || phase === "passing") {
+          const qx = yardToPx(qb.x);
+          ctx.fillStyle = "#facc15";
+          ctx.beginPath();
+          ctx.arc(qx, qb.y, 10, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#0f172a";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.fillStyle = "#0f172a";
+          ctx.font = "bold 9px sans-serif";
+          ctx.fillText("QB", qx, qb.y + 3);
+        }
+
+        // Draw Ball Carrier
+        if (phase === "running" && carrier) {
+          const cx = yardToPx(carrier.x);
+          ctx.fillStyle = "#facc15";
+          ctx.beginPath();
+          ctx.arc(cx, carrier.y, 10, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+          ctx.fillText("🏈", cx, carrier.y + 3);
+        }
+
+        // Draw Defenders (Red)
+        defenders.forEach(d => {
+          const dx = yardToPx(d.x);
+          ctx.fillStyle = "#ef4444";
+          ctx.beginPath();
+          ctx.arc(dx, d.y, 9, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        });
+
+        // Draw Football in flight
+        if (ball) {
+          ctx.font = "16px sans-serif";
+          ctx.fillText("🏈", yardToPx(ball.x), ball.y);
+        }
+
+        // Top Banner Overlay
+        ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
+        ctx.fillRect(110, 24, 380, 26);
+        ctx.fillStyle = "#facc15";
+        ctx.font = "bold 13px sans-serif";
+        ctx.fillText(bannerMsg, canvas.width / 2, 41);
+
+        // Game Over Restart Button Overlay
+        if (phase === "gameover") {
+          ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.fillStyle = "#facc15";
+          ctx.font = "900 26px sans-serif";
+          ctx.fillText(bannerMsg, canvas.width / 2, canvas.height / 2 - 12);
+          ctx.fillStyle = "#ffffff";
+          ctx.font = "bold 15px sans-serif";
+          ctx.fillText(`Final Score: Home ${homeScore} - Away ${awayScore}  •  Click Field to Play Again`, canvas.width / 2, canvas.height / 2 + 22);
+        }
+      }
+
+      canvas.addEventListener("click", (e) => {
+        if (phase === "gameover") {
+          homeScore = 14;
+          awayScore = 17;
+          clock = 90;
+          down = 1;
+          los = 25;
+          firstDownLine = 35;
+          phase = "preplay";
+          setupFormation();
+          bannerMsg = "New 4th Quarter Comeback! Pick a play!";
+          updateScoreboard();
+          return;
+        }
+        if (phase === "passing" && !ball) {
+          const rect = canvas.getBoundingClientRect();
+          const clickX = e.clientX - rect.left;
+          const clickY = e.clientY - rect.top;
+          let bestIdx = 0;
+          let bestDist = 9999;
+          receivers.forEach((wr, idx) => {
+            const d = Math.hypot(yardToPx(wr.x) - clickX, wr.y - clickY);
+            if (d < bestDist) {
+              bestDist = d;
+              bestIdx = idx;
+            }
+          });
+          throwToReceiver(bestIdx);
+        }
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(e.key)) {
+          e.preventDefault();
+        }
+        keys[e.key] = true;
+        if (phase === "passing" && !ball) {
+          if (e.key === "1") throwToReceiver(0);
+          if (e.key === "2") throwToReceiver(1);
+          if (e.key === "3") throwToReceiver(2);
+        }
+      });
+
+      document.addEventListener("keyup", (e) => {
+        keys[e.key] = false;
+      });
+
+      setupFormation();
+      updateScoreboard();
+      setInterval(() => {
+        updateSimulation();
+        drawField();
+      }, 25);
+    </script>
+    </body>
+    </html>
+    """
+    components.html(madden_html, height=520)
